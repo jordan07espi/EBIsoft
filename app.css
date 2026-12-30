@@ -266,3 +266,45 @@ dialog input[type=file]{white-space:nowrap;overflow:hidden}
  .report-scroll td{display:flex;justify-content:space-between;padding:6px 10px}
  .report-scroll td:not(:first-child):before{content:attr(data-label);color:#526184}
 }
+
+/* Turnos */
+.team article.area{display:flex;flex-direction:column;padding:17px;border-top-width:4px}
+.shift-head,.shift-actions,.shift-person,.edit-area button{display:flex;align-items:center;gap:10px}
+.shift-head{justify-content:space-between;margin-bottom:12px}
+.shift-head h3{margin:0;font-size:1.03rem;color:var(--ink)}
+.shift-head>span{padding:3px 10px;background:#ffffffac;border-radius:20px;font-weight:700;border:1px solid var(--edge)}
+.shift-list{flex:1}
+.shift-person{padding:10px 0;text-align:left;line-height:1.3;color:#1c304d;min-width:0}
+.shift-person+.shift-person{border-top:1px solid #17244919}
+.shift-person b{font-size:.95rem;overflow-wrap:anywhere}
+.shift-meta,.shift-person .warn{display:block;font-size:.82rem;margin-top:4px;font-weight:500}
+.shift-meta{color:var(--ink)}
+.portrait-sm{position:relative;display:grid;place-items:center;flex:none;width:62px;height:62px;border-radius:18px;overflow:hidden;background:var(--tone);color:var(--ink);font-weight:750;font-size:1.16rem;border:3px solid white;box-shadow:0 2px 6px #1724491a}
+.portrait-sm .avatar{position:absolute;inset:0;border-radius:0;width:100%;height:100%;object-fit:cover}
+.shift-actions{margin-top:16px}
+.shift-actions button{flex:1;padding:10px 6px;border:1px solid var(--ink);background:transparent;color:var(--ink)}
+.shift-actions button:first-child{background:var(--ink);color:white}
+.shift-actions button:hover{filter:brightness(.92);box-shadow:0 2px 6px #17244922}
+.edit-area button{width:100%;background:var(--tone);justify-content:space-between;margin-top:10px;padding:4px 15px;color:var(--ink)}
+.edit-area button:hover{outline:2px solid var(--edge)}
+.edit-area button>span:last-child{font-size:1.6rem}
+#matches .avatar,#userResults .avatar{width:52px;height:52px;object-fit:cover;border:2px solid white;box-shadow:0 1px 5px #17244922}
+#userResults[aria-busy]{opacity:.65;pointer-events:none}
+#cedulaStatus:not(:empty){display:block;font-size:.83rem;margin-top:5px}
+.available{color:#08765b}
+
+dialog.wide form[data-do=shift]:has(.selected-team) .member-picker{grid-column:auto}
+form:has(.selected-team) button:disabled{cursor:default;opacity:.6}
+#matches .option-state{color:#17684f;font-weight:700}
+.selected-team h3{margin:0 0 8px}
+#selectedMembers{max-height:320px;overflow:auto}
+#selectedMembers>div{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line)}
+#selectedMembers .portrait-sm{width:44px;height:44px;background:#edf0ff;color:#384ba7;border-radius:14px}
+#selectedMembers .shift-person{--ink:#526184}
+#selectedMembers button{padding:7px;font-size:.83rem}
+@media(max-width:1000px){form:has(.selected-team) #matches{max-height:210px}}
+
+@media(min-width:1001px){dialog form:has(.selected-team) .choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+form:has(.selected-team) #matches{margin-top:8px}
+#matches .option-state:not(:empty){clear:both;padding-top:5px}

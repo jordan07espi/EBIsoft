@@ -4,6 +4,7 @@ use PhpOffice\PhpSpreadsheet\{Spreadsheet,Cell\DataType,Cell\Coordinate,Writer\X
 final class Reports {
     private const MONTHS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
     private const TIMES=[1=>'09:00',2=>'11:00'];
+    private array $sundays=[];
     private string $from,$to,$scope;
     private int $service=0,$room=0;
 
@@ -121,10 +122,18 @@ final class Reports {
         return array_intersect_key($n,array_flip($columns));
     }
 
+    private function sundayDates():Generator {
+        $date=(new DateTimeImmutable($this->from))->modify('sunday this week');
+        while($date->format('Y-m-d')<=$this->to && (int)$date->format('Y')<=9999){
+            yield $date->format('Y-m-d')=>$date;
+            $date=$date->modify('+7 days');
+        }
+    }
+
     function build(bool $onlyTotals=false):array {
         if($this->scope==='directory')return $this->directory();
         $kinds=match($this->module){
-            'Enseñanzas'=>['classes'],'Turnos'=>['team'],'Asistencia'=>['kids'],
+            'Enseñanzas'=>['classes'],'Turnos'=>['classes','team'],'Asistencia'=>['kids'],
             'Bioseguridad'=>['team','kids','money'],default=>['classes','team','kids','money']
         };
         $all=$groups=[];
@@ -139,11 +148,7 @@ final class Reports {
         if($this->scope==='year'){
             foreach(self::MONTHS as $i=>$label)$periods[sprintf('%s-%02d',substr($this->from,0,4),$i+1)]=$label;
         }else{
-            $date=(new DateTimeImmutable($this->from))->modify('sunday this week');
-            while($date->format('Y-m-d')<=$this->to){
-                $periods[$date->format('Y-m-d')]=$date->format('d/m/Y');
-                $date=$date->modify('+7 days');
-            }
+            foreach($this->sundayDates() as $key=>$date)$periods[$key]=$date->format('d/m/Y');
         }
         $summary=[];
         foreach($periods as $key=>$label)$summary[]=[$label,...array_values($this->counts($groups[$key]??[]))];
@@ -151,6 +156,12 @@ final class Reports {
         $summary[]=['Total',...array_values($grand)];
         $out=['Totales'=>[['Período',...array_keys($grand)],$summary]];
         if($onlyTotals)return $out;
+        if($this->module==='Turnos'){
+            foreach($this->sundayDates() as $key=>$date)$this->sundays[$key]=[];
+            foreach($all['classes'] as $lesson)$this->sundays[$lesson['day']]['devotional']=$lesson['responsible'];
+            foreach($all['team'] as $shift)$this->sundays[$shift['day']]['team'][$shift['service']][$shift['room']][]=$shift;
+            unset($all['classes']);
+        }
         if(isset($all['classes'])){
             $out['Enseñanzas']=[['Fecha','Título','Temática','Tema mensual','Devocional','Notas'],
                 array_map(fn($r)=>[$r['day'],$r['title'],$r['topic'],$r['series'],$r['responsible'],$r['notes']],$all['classes'])];
@@ -187,6 +198,85 @@ final class Reports {
     }
 
 
+
+    private function schedule(Spreadsheet $book):void {
+        $sheet=$book->createSheet()->setTitle('Cuadro de turnos');
+        $sheet->setShowGridlines(false);
+        $sheet->getPageSetup()->setOrientation('landscape')->setPaperSize(9)
+            ->setFitToWidth(1)->setFitToHeight(0)->setHorizontalCentered(true);
+        $sheet->getPageMargins()->setLeft(.25)->setRight(.25)->setTop(.35)->setBottom(.35);
+        $sheet->getColumnDimension('A')->setWidth(15);
+        foreach(range('B','F') as $column)$sheet->getColumnDimension($column)->setWidth(29);
+        $border=['borderStyle'=>'thin','color'=>['rgb'=>'59667E']];
+        $paint=function($range,$fill,$ink,$size=11,$bold=true)use($sheet,$border){
+            $sheet->getStyle($range)->applyFromArray([
+                'font'=>['name'=>'Calibri','size'=>$size,'bold'=>$bold,'color'=>['rgb'=>$ink]],
+                'fill'=>['fillType'=>'solid','startColor'=>['rgb'=>$fill]],
+                'alignment'=>['horizontal'=>'center','vertical'=>'center','wrapText'=>true],
+                'borders'=>['outline'=>$border],
+            ]);
+        };
+        $colors=[['D5F7E5','095B40'],['DBEEFF','104D91'],['FFE0EF','912057'],['FFFFFF','293659'],['FFF2B7','744909']];
+        $row=1;
+        foreach($this->sundays as $day=>$details){
+            if($row>1)$sheet->setBreak('A'.($row-1),\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet::BREAK_ROW);
+            $date=new DateTimeImmutable($day);
+            $sheet->mergeCells("A$row:F$row");
+            $sheet->setCellValue("A$row",Date::dateTimeToExcel($date));
+            $sheet->getStyle("A$row")->getNumberFormat()->setFormatCode('d" DE '.mb_strtoupper(self::MONTHS[(int)$date->format('n')-1]).' DE "yyyy');
+            $sheet->getRowDimension($row)->setRowHeight(29);
+            $paint("A$row:F$row",'A8CCED','172E50',15);
+            $row++;
+            $sheet->mergeCells("B$row:C$row")->mergeCells("D$row:F$row");
+            $sheet->setCellValue("A$row",500/1440);
+            $sheet->getStyle("A$row")->getNumberFormat()->setFormatCode('hh:mm');
+            $sheet->setCellValue("B$row",'DEVOCIONAL');
+            $person=$details['devotional']??'';
+            $sheet->setCellValueExplicit("D$row",$person?:'Por asignar',DataType::TYPE_STRING);
+            $sheet->getRowDimension($row)->setRowHeight(max(32,19*ceil(mb_strlen($person)/56)));
+            foreach(["A$row","B$row:C$row","D$row:F$row"] as $range)$paint($range,'EAC2D8','49203A',12);
+            $row++;
+            $sheet->getRowDimension($row)->setRowHeight(41);
+            $sheet->setCellValue("A$row",'HORARIO');
+            $paint("A$row",'FFE1BF','703C19');
+            foreach(ROOMS as $room=>$label){
+                $cell=chr(66+$room).$row;
+                $sheet->setCellValue($cell,mb_strtoupper($label).($room?"\n".implode(' a ',AGES[$room]).' años':''));
+                $paint($cell,...$colors[$room]);
+            }
+            foreach($this->service?[$this->service]:[1,2] as $index=>$service){
+                if($index)$sheet->getRowDimension(++$row)->setRowHeight(7);
+                $team=$details['team'][$service]??[];
+                $height=max([2,...array_map('count',$team)]);
+                $start=++$row;
+                $row+=$height-1;
+                $sheet->mergeCells("A$start:A$row");
+                $sheet->setCellValue("A$start",self::TIMES[$service]."\na\n".($service===1?'10:30':'12:30'));
+                $paint("A$start:A$row",'F4F6FB','243363',12);
+                $heights=array_fill($start,$height,34);
+                foreach(ROOMS as $room=>$_){
+                    $col=chr(66+$room);
+                    $members=$team[$room]??[null];
+                    $count=count($members);
+                    foreach($members as $i=>$member){
+                        $first=$start+intdiv($height*$i,$count);
+                        $last=$start+intdiv($height*($i+1),$count)-1;
+                        $range=$col.$first.':'.$col.$last;
+                        if($first!==$last)$sheet->mergeCells($range);
+                        $name=$member['name']??'';
+                        $sheet->setCellValueExplicit($col.$first,$name,DataType::TYPE_STRING);
+                        $paint($range,'FFFFFF','1C304D',11,$room>0 && ($member['slot']??0)==1);
+                        $size=ceil((8+16*ceil(mb_strlen($name)/20))/($last-$first+1));
+                        for($r=$first;$r<=$last;$r++)$heights[$r]=max($heights[$r],$size);
+                    }
+                }
+                foreach($heights as $r=>$h)$sheet->getRowDimension($r)->setRowHeight($h);
+            }
+            $sheet->getRowDimension(++$row)->setRowHeight(15);
+            $row++;
+        }
+        $sheet->getPageSetup()->setPrintArea('A1:F'.($row-2));
+    }
     function download(array $sheets):never {
         require_once __DIR__.'/../vendor/autoload.php';
         $book=new Spreadsheet();
@@ -194,6 +284,7 @@ final class Reports {
         if($this->service)$caption.=' · '.self::TIMES[$this->service];
         if($this->room)$caption.=' · '.ROOMS[$this->room];
         $book->removeSheetByIndex(0);
+        if($this->sundays)$this->schedule($book);
         foreach($sheets as $name=>[$headers,$rows]){
             $sheet=$book->createSheet()->setTitle($name);
             $last=Coordinate::stringFromColumnIndex(count($headers));

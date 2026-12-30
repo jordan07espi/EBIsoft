@@ -1,0 +1,64 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ebi
+      MYSQL_USER: ebi
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - data:/var/lib/mysql
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 4s
+      retries: 25
+  web:
+    build: ./docker
+    ports: ["127.0.0.1:8097:80"]
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      SETUP_CODE: ${SETUP_CODE:?}
+      VAPID_PUBLIC: ${VAPID_PUBLIC:-}
+    volumes:
+      - ./docker/local.conf:/etc/apache2/conf-enabled/ebi-local.conf:ro
+      - ./api.php:/var/www/html/public/api.php:ro
+      - ./app:/var/www/html/public/app:ro
+      - ./app.css:/var/www/html/public/app.css:ro
+      - ./app.js:/var/www/html/public/app.js:ro
+      - ./events.php:/var/www/html/public/events.php:ro
+      - ./icon.php:/var/www/html/public/icon.php:ro
+      - ./icon192.png:/var/www/html/public/icon192.png:ro
+      - ./icon512.png:/var/www/html/public/icon512.png:ro
+      - ./index.php:/var/www/html/public/index.php:ro
+      - ./land.svg:/var/www/html/public/land.svg:ro
+      - ./manifest.webmanifest:/var/www/html/public/manifest.webmanifest:ro
+      - ./pwa.js:/var/www/html/public/pwa.js:ro
+      - ./sw.js:/var/www/html/public/sw.js:ro
+      - ./tailwind.css:/var/www/html/public/tailwind.css:ro
+      - ./vendor:/var/www/html/public/vendor:ro
+      - ./docker/Config.php:/var/www/html/public/app/Config.php:ro
+    depends_on:
+      db:
+        condition: service_healthy
+  birthdays:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      VAPID_PUBLIC: ${VAPID_PUBLIC:?}
+      VAPID_PRIVATE: ${VAPID_PRIVATE:?}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-https://localhost:8097}
+    volumes:
+      - ./docker/birthdays.php:/srv/birthdays.php:ro
+      - ./app:/srv/app:ro
+      - ./docker/Config.php:/srv/app/Config.php:ro
+      - ./worker/vendor:/srv/vendor:ro
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  data:
+

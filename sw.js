@@ -1,5 +1,5 @@
 const prefix='ebi-shell-'+new URL(self.registration.scope).pathname+'-';
-const cache=prefix+'12';
+const cache=prefix+'14';
 const assets=['./','app.css','tailwind.css','app.js','pwa.js','icon.php?size=180','icon.php?size=192','icon.php?size=512','land.svg','icon192.png','icon512.png','manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{

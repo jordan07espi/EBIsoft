@@ -37,11 +37,11 @@ function toast(msg){
     clearTimeout(timer)
     timer=setTimeout(()=>box.hidden=true,6500)
 }
-async function api(action,values={}){
+async function api(action,values={},signal){
     const form=values instanceof FormData?values:new FormData()
     if(form!==values) for(const [k,v] of Object.entries(values)) form.set(k,v)
     for(const [k,v] of Object.entries({day,service,room,token,page})) if(!form.has(k)) form.set(k,v)
-    const res=await fetch('api.php?a='+action,{method:'POST',body:form})
+    const res=await fetch('api.php?a='+action,{method:'POST',body:form,signal})
     if(res.ok && ['template','export'].includes(action)) return res.blob()
     const obj=await res.json()
     if(obj.error) throw Error(obj.error)
@@ -195,8 +195,76 @@ function lessons(){
     return hero()+header('Plan anual · '+day.slice(0,4),lead?btn('Importar Excel','excel','lesson')+btn('+ Clase','lesson','new','primary'):'')+
     `<article>${data.lessons.map(l=>row(`<small>${fmt(l.day)}</small><h3>${esc(l.title)}</h3><p>${esc(l.topic)}</p>`,btn('Ver domingo','date',l.day))).join('')||empty('Aún no hay clases registradas este año.')}</article>`
 }
+
+function teamPerson(t){
+    const initials=t.name.trim().split(/\s+/).slice(0,2).map(v=>v[0]).join('')
+    const repeat=data.previous.some(x=>x.room===t.room&&x.person===t.planned)
+    return `<span class="shift-person"><span class="portrait-sm">${esc(initials)}${avatar(t,t.planned)}</span>
+        <span><b>${esc(t.name)}</b><span class="shift-meta">${t.slot===1&&t.room?'Responsable · ':''}Puesto ${t.slot}</span>
+        ${repeat?'<span class="warn">Repite del domingo anterior</span>':''}</span></span>`
+}
 function teamGrid(edit){
-    return `<div class="team grid">${config.rooms.map((label,r)=>`<article class="area area${r}"><small>${roomName(r)}</small>${data.team.filter(t=>t.room===r).map(t=>row(`${avatar(t,t.planned)}<b>${t.slot}. ${esc(t.name)}</b>${t.slot===1&&r?'<p>Responsable</p>':''}${data.previous.some(x=>x.room===r&&x.person===t.planned)?'<p class="warn">Repite del domingo anterior</p>':''}`,edit&&lead?btn('Editar','shift',t.id):'')).join('')||empty('Sin asignar')}${edit&&lead?btn('+ Asignar','add',r):''}</article>`).join('')}</div>`
+    return `<div class="team grid">${config.rooms.map((_,r)=>{
+        const members=data.team.filter(t=>t.room===r)
+        return `<article class="area area${r}">
+        <div class="shift-head"><h3>${roomName(r)}</h3><span>${members.length}</span></div>
+        <div class="shift-list">${members.map(teamPerson).join('')||empty('Sin asignar')}</div>
+        ${edit&&lead?`<div class="shift-actions">${btn('+ Asignar','add',r)}${members.length?btn('Editar','editArea',r):''}</div>`:''}</article>`
+    }).join('')}</div>`
+}
+
+function addTeam(area){
+    const slots=Array.from({length:20},(_,i)=>i+1).filter(n=>!data.team.some(t=>t.room===area&&t.slot===n))
+    if(!slots.length)return toast('Ya se asignaron los 20 puestos.')
+    dialog('Asignar equipo','shift',`<p>${fmt(day)} · ${services[service]}<br>${badge(area)}</p>`+
+        hidden('aula',area)+hidden('members','')+
+        picker('batch','','',0,0,area)+
+        `<section class="selected-team"><h3 id="selectionCount" aria-live="polite"></h3><div id="selectedMembers"></div></section>`,'Guardar equipo')
+    const el=$('#lookup'),chosen=[],submit=el.form.lastElementChild
+    el.required=false
+    el.onkeydown=e=>{
+        if(e.key==='Enter'){
+            e.preventDefault()
+            $('#matches button:not(:disabled)')?.click()
+        }
+    }
+    const draw=()=>{
+        el.form.elements.members.value=JSON.stringify(chosen.map((u,i)=>({id:u.id,slot:slots[i]})))
+        submit.disabled=!chosen.length
+        $('#selectionCount').textContent=`Seleccionados (${chosen.length})`
+        $('#selectedMembers').innerHTML=chosen.map((u,i)=>`<div>${teamPerson({...u,room:area,slot:slots[i],planned:u.id})}
+            <button type="button" class="soft" aria-label="Quitar a ${esc(u.name)}">Quitar</button></div>`).join('')||
+            empty('Selecciona varios integrantes y guarda el equipo una sola vez.')
+        $('#selectedMembers').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
+            chosen.splice(i,1)
+            draw()
+            el.focus()
+        })
+        photos($('#selectedMembers'))
+        for(const b of el.form.querySelectorAll('#matches button'))el.markOption(b)
+    }
+    el.markOption=b=>{
+        const id=Number(b.dataset.id)
+        const assigned=data.team.find(t=>t.planned===id||t.actual===id)
+        const note=chosen.some(u=>u.id===id)?'✓ Seleccionado':assigned?'Asignado en '+config.rooms[assigned.room]:chosen.length===slots.length?'Sin puestos libres':''
+        b.disabled=!!note
+        b.querySelector('.option-state').textContent=note
+    }
+    el.addPerson=u=>{
+        chosen.push(u)
+        draw()
+        el.focus()
+        el.select()
+    }
+    draw()
+}
+
+function editArea(r){
+    const members=data.team.filter(t=>t.room===r)
+    if(members.length===1)return act('shift',members[0].id)
+    dialog('Editar · '+roomName(r),'',`<p>Selecciona el puesto que quieres cambiar o quitar.</p>
+        <div class="edit-area area${r}">${members.map(t=>btn(teamPerson(t)+'<span aria-hidden="true">›</span>','shift',t.id)).join('')}</div>`)
+    photos(modal)
 }
 function shifts(){
     const days=[...new Set(data.calendar.filter(x=>x.day.startsWith(day.slice(0,7))).map(x=>x.day))]
@@ -259,24 +327,27 @@ function childDirectory(){
         }).join('')}</div>${data.directory.length?'':empty('Todavía no hay fichas registradas.')}`
 }
 
-let filter='',filterRole='',directoryTimer,userRequest=0
+let filter='',filterRole='',directoryTimer,directoryRequest,userRequest=0
 function filterUsers(){
     filter=$('#userFilter').value
     filterRole=$('#roleFilter').value
     const seq=++userRequest
+    directoryRequest?.abort()
     clearTimeout(directoryTimer)
-    $('#userResults').textContent='Buscando…'
+    $('#userResults').setAttribute('aria-busy','true')
     directoryTimer=setTimeout(async()=>{
         try{
-            const result=await api('filterUsers',{filter,filterRole})
+            directoryRequest=new AbortController()
+            const result=await api('filterUsers',{filter,filterRole},directoryRequest.signal)
             if(seq!==userRequest||!$('#userResults'))return
+            $('#userResults').removeAttribute('aria-busy')
             data.users=result.users
             $('#userResults').innerHTML=userRows()
             photos()
         }catch(err){
             if(seq===userRequest&&$('#userResults'))$('#userResults').textContent=err.message
         }
-    },220)
+    },130)
 }
 function users(){
     return header('Equipo EBI',btn('+ Usuario','user','','primary'))+
@@ -339,6 +410,7 @@ function reportDialog(){
             body+=select('Servicio','serviceFilter',[[0,'Ambos servicios'],[1,services[1]],[2,services[2]]],0)
         if(lead&&page==='Asistencia')body+=select('Aula','roomFilter',config.rooms.map((v,i)=>[i,i?v:'Todas las aulas']),0)
         if(!lead)body+=`<p>Solo incluye tus asignaciones de ${services[service]} · ${page==='Bioseguridad'?fmt(day):config.rooms[room]}.</p>`
+        if(page==='Turnos')body+='<p>El cuadro incluye el devocional de Enseñanzas y los integrantes por servicio y aula.</p>'
         if(summary)body+='<p>Incluye totales, enseñanzas, turnos, asistencia, desglose por aula y ofrendas.</p>'
     }
     dialog('Exportar · '+page,'export',body,'Descargar Excel')
@@ -368,6 +440,9 @@ function dialog(title,action,body,submit='Guardar'){
     decorateDates(modal)
     if(!modal.open)modal.showModal()
     hints()
+    const first=modal.querySelector('input:not([type=hidden],[type=date],[type=file]):enabled,textarea:enabled')||modal.querySelector('select:enabled,input[type=file]')
+    first?.focus()
+    if(first?.type==='search'&&first.value)first.select()
     if($('#lookup')&&!$('#lookup').disabled)lookup($('#lookup'),true)
 }
 const hidden=(key,val)=>`<input type="hidden" name="${key}" value="${esc(val)}">`
@@ -424,12 +499,12 @@ async function act(action,arg){
                 picker('devocional',l.devotional,l.devotional_id,l.devotional_id)+
                 '<p>Puedes dejar el devocional pendiente. Si ya hay clase ese domingo, se actualizará.</p>')
         }
-        case 'add':case 'shift':{
-            const r=t?.room??Number(arg)
-            const slot=t?.slot??Array.from({length:20},(_,i)=>i+1).find(n=>!data.team.some(x=>x.room===r&&x.slot===n))
-            if(!slot)return toast('Ya se asignaron los 20 puestos.')
-            return dialog('Asignar turno','shift',`<p>${fmt(day)} · ${services[service]}<br>${roomName(r)} · Puesto ${slot}${slot===1&&r?' · Responsable':''}</p>`+
-                hidden('aula',r)+hidden('servicio',service)+hidden('puesto',slot)+picker('cedula',t?.name,t?.cedula,t?.planned,0,r)+(t?btn('Quitar del turno','remove',t.id):''))
+        case 'editArea':return editArea(Number(arg))
+        case 'add':return addTeam(Number(arg))
+        case 'shift':{
+            const r=t.room
+            return dialog('Editar turno','shift',`<p>${fmt(day)} · ${services[service]}<br>${roomName(r)} · Puesto ${t.slot}${t.slot===1&&r?' · Responsable':''}</p>`+
+                hidden('aula',r)+hidden('servicio',service)+hidden('puesto',t.slot)+picker('cedula',t.name,t.cedula,t.planned,0,r)+btn('Quitar del turno','remove',t.id))
         }
         case 'remove':
             if(!confirm('¿Quitar este puesto de la planificación?'))return
@@ -454,7 +529,8 @@ async function act(action,arg){
         }
         case 'user':{
             const u=data.users.find(u=>u.id==arg)||{}
-            return dialog(arg?'Editar usuario':'Nuevo usuario','user',hidden('id',arg)+profile(u)+input('Cédula','cedula',u.cedula,'text','required pattern="[0-9]{10}" inputmode="numeric"')+
+            return dialog(arg?'Editar usuario':'Nuevo usuario','user',hidden('id',arg)+
+            `<label>Cédula<input type="text" name="cedula" value="${esc(u.cedula)}" inputmode="numeric" required pattern="[0-9]{10}" maxlength="10" aria-describedby="cedulaStatus"><span id="cedulaStatus" role="status"></span></label>`+profile(u)+
             (me.role==='Administrador'?select('Rol','role',['Miembro','Líder','Administrador'].map(r=>[r,r]),u.role):hidden('role','Miembro')+'<p>Rol · Miembro</p>')+(arg?select('Estado','active',[[1,'Activo'],[0,'Inactivo']],u.active):'')+
             (arg?'':'<p>La contraseña inicial será la cédula del usuario.</p>'))
         }
@@ -501,6 +577,7 @@ document.oninput=e=>{
         el.value=el.value.toLocaleUpperCase('es')
         el.setSelectionRange(pos,pos)
     }
+    if(e.target.name==='cedula'&&e.target.form?.dataset.do==='user')validateCedula(e.target)
     if(e.target.id==='userFilter')filterUsers()
     if(e.target.id==='lookup')lookup(e.target)
     if(e.target.id==='search')for(const child of $('#kids').children)child.hidden=!(child.querySelector('h3')||child).textContent.toLowerCase().includes(e.target.value.trim().toLowerCase())
@@ -510,7 +587,7 @@ document.onsubmit=e=>{
     guard(async()=>{
         const action=e.target.dataset.do,values=new FormData(e.target)
         if(values.get('photo')?.size)await preparePhoto(values)
-        if($('#lookup') && modal.open && !$('#lookup').disabled && !$('#picked').value && ($('#picked').name!=='devocional'||$('#lookup').value.trim()))throw Error('Selecciona un integrante de los resultados.')
+        if(!values.has('members') && $('#lookup') && modal.open && !$('#lookup').disabled && !$('#picked').value && ($('#picked').name!=='devocional'||$('#lookup').value.trim()))throw Error('Selecciona un integrante de los resultados.')
         const result=await api(action,values)
         if(action==='export')return downloadReport(result,values)
         if(action==='profile'||action==='password'||(action==='user' && +values.get('id')===me.id))return location.reload()
@@ -582,16 +659,91 @@ function badge(n){return `<span class="area area${n}">${roomName(n)}</span>`}
 function avatar(u,id=u.id){
     return u.picture?`<img class="avatar" data-photo="${id}" alt="">`:''
 }
-function photos(){
-    const observer=new IntersectionObserver(entries=>{
-        for(const {target,isIntersecting} of entries)if(isIntersecting){
-            observer.unobserve(target)
-            api(target.hasAttribute('data-child')?'childPhoto':'photo',{id:target.dataset.photo}).then(r=>target.src='data:image/png;base64,'+r.image).catch(()=>target.hidden=true)
-        }
-    })
-    document.querySelectorAll('[data-photo]:not([src])').forEach(el=>observer.observe(el))
-}
 
+const thumbCache=new Map(),pendingPhotos=new Set()
+let photoRevision,photoTimer,loadingPhotos=false
+const photoObserver=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+        if(!isIntersecting)continue
+        photoObserver.unobserve(target)
+        if(!target.isConnected)continue
+        if(target.hasAttribute('data-child')){
+            api('childPhoto',{id:target.dataset.photo}).then(r=>target.src='data:image/png;base64,'+r.image).catch(()=>target.hidden=true)
+        }else{
+            pendingPhotos.add(target)
+            clearTimeout(photoTimer)
+            photoTimer=setTimeout(loadPhotos,35)
+        }
+    }
+})
+async function loadPhotos(){
+    if(loadingPhotos)return
+    const ids=new Set()
+    for(const img of pendingPhotos){
+        if(!img.isConnected)pendingPhotos.delete(img)
+        else if(!thumbCache.has(img.dataset.photo))ids.add(img.dataset.photo)
+        if(ids.size===12)break
+    }
+    const revision=photoRevision
+    loadingPhotos=true
+    try{
+        if(ids.size){
+            const {images}=await api('thumbnails',{ids:[...ids].join(',')})
+            if(revision!==photoRevision)return
+            for(const id of ids)thumbCache.set(id,images[id]||null)
+        }
+        for(const img of pendingPhotos){
+            const key=img.dataset.photo
+            if(!thumbCache.has(key))continue
+            if(thumbCache.get(key))img.src=thumbCache.get(key)
+            else img.hidden=true
+            pendingPhotos.delete(img)
+        }
+        while(thumbCache.size>160)thumbCache.delete(thumbCache.keys().next().value)
+    }catch{
+        for(const img of pendingPhotos)if(ids.has(img.dataset.photo)){
+            pendingPhotos.delete(img)
+            img.hidden=true
+        }
+    }finally{
+        loadingPhotos=false
+        if(pendingPhotos.size)setTimeout(loadPhotos,20)
+    }
+}
+function photos(root=document){
+    if(photoRevision!==data.revision){
+        thumbCache.clear()
+        photoRevision=data.revision
+    }
+    root.querySelectorAll('[data-photo]:not([src])').forEach(img=>{
+        if(!img.hasAttribute('data-child')&&thumbCache.get(img.dataset.photo))img.src=thumbCache.get(img.dataset.photo)
+        else photoObserver.observe(img)
+    })
+}
+let cedulaTimer,cedulaRequest
+function validateCedula(el){
+    clearTimeout(cedulaTimer)
+    cedulaRequest?.abort()
+    const status=$('#cedulaStatus'),value=el.value
+    el.setCustomValidity('')
+    status.textContent=''
+    status.className='help'
+    if(!/^\d{10}$/.test(value))return
+    status.textContent='Verificando cédula…'
+    cedulaTimer=setTimeout(async()=>{
+        cedulaRequest=new AbortController()
+        try{
+            const {taken}=await api('checkCedula',{cedula:value,id:el.form.elements.id.value},cedulaRequest.signal)
+            if(!el.isConnected||el.value!==value)return
+            const msg=taken?'Esta cédula ya está registrada.':''
+            el.setCustomValidity(msg)
+            status.textContent=msg||'Cédula disponible'
+            status.className=taken?'warn':'available'
+        }catch(err){
+            if(err.name!=='AbortError')status.textContent='Se comprobará al guardar.'
+        }
+    },100)
+}
 function picker(key,name,value,person,exclude=0,area=-1){
     const dev=key==='devocional'
     const title=dev?'Responsable del devocional · 08:20':key==='actual'?'Quién cubrió':'Integrante'
@@ -601,7 +753,7 @@ function picker(key,name,value,person,exclude=0,area=-1){
     <p class="warn" role="status" id="rotation"></p>
     <div id="matches" aria-live="polite"></div></div>`
 }
-let lookupVersion=0
+let lookupVersion=0,lookupRequest
 function rotationInfo(id,area,prior){
     const rooms=[...new Set(prior.filter(r=>r.person===Number(id)).map(r=>r.room))]
     if(!rooms.length)return ''
@@ -610,6 +762,7 @@ function rotationInfo(id,area,prior){
         `El domingo anterior sirvió en ${rooms.map(label).join(' y ')}.`
 }
 function lookup(el,keep=false){
+    lookupRequest?.abort()
     clearTimeout(searchTimer)
     const version=++lookupVersion
     const chosen=$('#picked'),list=$('#matches'),warning=$('#rotation')
@@ -631,7 +784,10 @@ function lookup(el,keep=false){
     list.textContent='Consultando equipo…'
     searchTimer=setTimeout(async()=>{
         try{
-            const {matches,prior}=await api('search',{q,day:date})
+            lookupRequest=new AbortController()
+            const knownPrior=lead&&date===day
+            const result=await api('search',{q,day:date,knownPrior:knownPrior?1:0},lookupRequest.signal)
+            const matches=result.matches,prior=knownPrior?data.previous:result.prior
             if(!el.isConnected||version!==lookupVersion)return
             list.replaceChildren()
             warn(prior)
@@ -649,7 +805,13 @@ function lookup(el,keep=false){
                 b.type='button'
                 const note=rotationInfo(u.id,chosen.dataset.area,prior)
                 b.innerHTML=avatar(u)+`<b>${esc(u.name)}</b>`+(u.cedula?`<span>${esc(u.cedula)}</span>`:'')+(note?`<span class="warn">${esc(note)}</span>`:'')
+                if(el.addPerson){
+                    b.dataset.id=u.id
+                    b.insertAdjacentHTML('beforeend','<span class="option-state"></span>')
+                    el.markOption(b)
+                }
                 b.onclick=()=>{
+                    if(el.addPerson)return el.addPerson(u)
                     chosen.value=chosen.name==='cedula'?u.cedula:u.id
                     chosen.dataset.person=u.id
                     el.value=u.name
@@ -659,9 +821,9 @@ function lookup(el,keep=false){
                 grid.append(b)
             }
             list.append(grid)
-            photos()
+            photos(grid)
         }catch(err){if(version===lookupVersion)list.textContent=err.message}
-    },q?230:0)
+    },q?110:0)
 }
 const calendar=$('#calendar')
 let targetDate,month,year

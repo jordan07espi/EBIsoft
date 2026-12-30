@@ -19,8 +19,10 @@ try {
     check($_SERVER['REQUEST_METHOD']==='POST');
     $action=$_GET['a']??'';
     if($action!=='init') check(hash_equals($_SESSION['token'],$_POST['token']??''),'Actualiza la página.');
+    // Las consultas independientes no deben esperar a las fotos u otras lecturas.
+    if(in_array($action,['filterUsers','checkCedula','photo','childPhoto','thumbnails','search','state','totals','export','bioAccess'],true))session_write_close();
     $db=new Dao();
-    if($action==='init'){
+    if($action==='init' && !defined('EBI_LOCAL')){
         require __DIR__.'/Config/setup.php';
         ensureSchema($db);
     }
@@ -35,6 +37,9 @@ try {
     if($e instanceof PDOException && ($action??'')==='init'){
         error_log('EBIsoft SQL '.$e->getCode());
         $e=new DomainException('Revisa Config/conexion.php y los permisos de la base de datos.');
+    }
+    if($e instanceof PDOException && ($e->errorInfo[1]??0)===1062 && ($action??'')==='user'){
+        $e=new DomainException('Esta cédula ya está registrada.');
     }
     http_response_code(400);
     if(!$e instanceof DomainException) error_log(get_class($e).' '.$e->getCode().' '.$e->getFile().':'.$e->getLine());

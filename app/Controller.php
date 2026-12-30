@@ -48,7 +48,7 @@ final class Controller {
         $id=(int)($p['id']??0);
         $role=$setup?'Administrador':($p['role']??'');
         check(in_array($role,['Miembro','Líder','Administrador'],true));
-        check(preg_match('/^[0-9]{10}$/D',$p['cedula']),'La cédula debe tener 10 dígitos.');
+        check(!$this->db->cedulaTaken($p['cedula']??'',$id),'Esta cédula ya está registrada.');
         $first=field(mb_strtoupper($p['first_name']??''));
         $last=field(mb_strtoupper($p['last_name']??''));
         $birth=($p['birth']??'')?:null;
@@ -73,7 +73,7 @@ final class Controller {
     function run($action,$p){
         $db=$this->db;
         $me=$db->one('SELECT id,name,first_name,last_name,role,cedula,phone,birth,photo IS NOT NULL picture FROM users WHERE id=? AND active=1 AND version=?',$_SESSION['uid']??0,$_SESSION['version']??0);
-        $setup=!$db->one('SELECT id FROM users LIMIT 1');
+        $setup=in_array($action,['init','login'],true) && !$db->one('SELECT id FROM users LIMIT 1');
         if($action==='init') return ['me'=>$me,'setup'=>$setup,'today'=>churchToday(),'rooms'=>ROOMS,'ages'=>AGES,'vapid'=>ebiSetting('VAPID_PUBLIC')];
         if($action==='login'){
             $ip=$_SERVER['REMOTE_ADDR'];
@@ -96,6 +96,14 @@ final class Controller {
         $uid=$me['id'];
         $admin=$me['role']==='Administrador';
         $lead=$me['role']!=='Miembro';
+        if($action==='checkCedula'){
+            check($lead,'Sin acceso al directorio de usuarios.');
+            return ['taken'=>$db->cedulaTaken($p['cedula']??'',(int)($p['id']??0))];
+        }
+        if($action==='thumbnails'){
+            $ids=array_unique(array_map('intval',explode(',',$p['ids']??'')));
+            return ['images'=>$db->thumbnails($ids,$admin)];
+        }
         if($action==='photo'){
             $pic=$db->one('SELECT photo FROM users WHERE id=? AND (active=1 OR ?=1)',(int)$p['id'],(int)$admin);
             check(!empty($pic['photo']));
@@ -163,6 +171,17 @@ final class Controller {
         $date=validDate($day=$p['day']);
         $s=number($p['service'],1,2);
         $room=number($p['room'],1,4);
+        if($action==='search'){
+            check($lead || ($day===churchToday() && in_array($s,$db->bioServices($uid,$day),true)),'Sin acceso al equipo.');
+            $q=field($p['q']??'',201,false);
+            $prior=$lead && !empty($p['knownPrior'])?[]:$db->assignments($date->modify('-7 days')->format('Y-m-d'));
+            if($q==='') return ['matches'=>$db->suggestions($day,$lead),'prior'=>$prior];
+            check(mb_strlen($q)>=2,'Escribe dos caracteres.');
+            $like='%'.strtr($q,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+            $cols=$lead?',cedula':'';
+            return ['prior'=>$prior,'matches'=>$db->rows("SELECT id,name,photo IS NOT NULL picture $cols FROM users
+                WHERE active=1 AND (name LIKE ? ESCAPE '!' OR (?=1 AND cedula LIKE ? ESCAPE '!')) ORDER BY name,id LIMIT 10",$like,(int)$lead,$like)];
+        }
         $team=$db->roster($day,$s);
         $mine=[];
         foreach($team as $t) if(!$t['absent'] && ($t['actual']??$t['planned'])===$uid) $mine[]=$t['room'];
@@ -181,17 +200,6 @@ final class Controller {
             $sheets=$db->transaction(fn()=>$report->build($action==='totals'));
             if($action==='totals')return ['totals'=>$sheets['Totales']];
             $report->download($sheets);
-        }
-        if($action==='search'){
-            check($bio,'Sin acceso al equipo.');
-            $q=field($p['q']??'',201,false);
-            $prior=$db->assignments($date->modify('-7 days')->format('Y-m-d'));
-            if($q==='') return ['matches'=>$db->suggestions($day,$lead),'prior'=>$prior];
-            check(mb_strlen($q)>=2,'Escribe dos caracteres.');
-            $like='%'.strtr($q,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
-            $cols=$lead?',cedula':'';
-            return ['prior'=>$prior,'matches'=>$db->rows("SELECT id,name,photo IS NOT NULL picture $cols FROM users
-                WHERE active=1 AND (name LIKE ? ESCAPE '!' OR (?=1 AND cedula LIKE ? ESCAPE '!')) ORDER BY name,id LIMIT 10",$like,(int)$lead,$like)];
         }
         if($action==='state'){
             $start=$lead?$date->format('Y-01-01'):$day;
@@ -214,6 +222,13 @@ final class Controller {
         }
         if(isset(Plan::HEADERS[$action])){
             check($lead);
+            if($action==='shift' && isset($p['members'])){
+                $members=json_decode($p['members'],true);
+                check(is_array($members));
+                $area=number($p['aula']??-1,0,4);
+                $message=$db->transaction(fn()=>(new Plan($db))->addTeam($day,$s,$area,$members));
+                return compact('message');
+            }
             $row=array_map(fn($key)=>$p[$key]??'',Plan::HEADERS[$action]);
             $row[0]=$day;
             $msg=$db->transaction(fn()=>(new Plan($db))->save($action,$row,true));

@@ -24,6 +24,34 @@ final class Dao {
             throw $e;
         }
     }
+    function cedulaTaken(string $cedula,int $except):bool {
+        check(preg_match('/^[0-9]{10}$/D',$cedula),'La cédula debe tener 10 dígitos.');
+        return (bool)$this->one('SELECT id FROM users WHERE cedula=? AND id<>?',$cedula,$except);
+    }
+    function thumbnails(array $ids,bool $admin):array {
+        check(count($ids)>0 && count($ids)<=12);
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $rows=$this->rows("SELECT id,photo FROM users WHERE id IN ($marks) AND photo IS NOT NULL".
+            ($admin?'':' AND active=1'),...$ids);
+        $images=[];
+        foreach($rows as $row){
+            $image=@imagecreatefromstring($row['photo']);
+            if(!$image)continue;
+            $thumb=imagescale($image,128,128);
+            if(!$thumb)continue;
+            ob_start();
+            if(function_exists('imagejpeg')){
+                $type='jpeg';
+                imagejpeg($thumb,null,80);
+            }else{
+                $type='png';
+                imagetruecolortopalette($thumb,true,192);
+                imagepng($thumb);
+            }
+            $images[$row['id']]="data:image/$type;base64,".base64_encode(ob_get_clean());
+        }
+        return $images;
+    }
     function userDirectory($p){
         $q=field($p['filter']??'',201,false);
         $role=$p['filterRole']??'';
