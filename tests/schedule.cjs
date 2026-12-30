@@ -1,0 +1,51 @@
+
+const {chromium}=require('playwright')
+const assert=require('node:assert/strict')
+;(async()=>{
+ const browser=await chromium.launch({channel:'msedge',headless:true})
+ try{
+    const p=await browser.newPage({viewport:{width:1280,height:800},serviceWorkers:'block'})
+    p.setDefaultTimeout(5000)
+    let clock='09:45'
+    await p.route('**/events.php*',r=>r.fulfill({status:204}))
+    await p.route('**/api.php*',async r=>{
+        const res=await r.fetch()
+        const json=await res.json()
+        json.today='2026-12-27'
+        json.serverTime=Date.parse('2026-12-27T'+clock+':00-05:00')/1000
+        await r.fulfill({response:res,json})
+    })
+    await p.goto('http://localhost:8098/')
+    const click=name=>p.getByRole('button',{name,exact:true}).first().click()
+    const wait=text=>p.getByText(text,{exact:true}).first().waitFor()
+    await p.fill('[name=cedula]','0000000001')
+    await p.fill('[name=password]','0000000001')
+    assert.ok((await p.locator('[name=password]').boundingBox()).y>(await p.locator('[name=cedula]').boundingBox()).y)
+    await click('Iniciar sesión →')
+    await click('Bioseguridad')
+    await wait('Horario automático · 09:00 – 10:30')
+    await wait('NAVIDAD')
+    await click('11:00 – 12:30')
+    await wait('Horario manual · 11:00 – 12:30')
+    await wait('NAVIDAD')
+    await click('Usar horario automático')
+    await wait('Horario automático · 09:00 – 10:30')
+    await click('+ Nuevo niño')
+    clock='10:45'
+    await p.evaluate(()=>{clockOffset=Date.parse('2026-12-27T10:45:00-05:00')-Date.now();checkService()})
+    assert.equal(await p.evaluate(()=>service),1)
+    await click('Cerrar')
+    await p.evaluate(()=>checkService())
+    await wait('Horario automático · 11:00 – 12:30')
+    await p.screenshot({path:'tests/bio.png'})
+    await p.locator('.day-trigger').click()
+    await p.screenshot({path:'tests/calendar.png'})
+    assert.equal(await p.locator('#calendar .days button:enabled').count(),4)
+    await p.locator('[data-value="2026-12-20"]').click()
+    await wait('CLASE CORREGIDA')
+    await click('Enseñanzas')
+    await p.getByRole('heading',{name:'Enseñanzas',level:1}).waitFor()
+    assert.equal(await p.locator('.tabs').count(),0)
+    console.log('OK automatic, manual, common lesson, calendar, login')
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -1,0 +1,35 @@
+<?php
+require __DIR__.'/../app/Plan.php';
+require __DIR__.'/../app/Birthdays.php';
+require __DIR__.'/../app/Dao.php';
+require __DIR__.'/../app/Clock.php';
+require __DIR__.'/../app/Controller.php';
+require __DIR__.'/../app/Excel.php';
+date_default_timezone_set('America/Guayaquil');
+ini_set('display_errors','0');
+ini_set('session.use_strict_mode','1');
+session_name('EBISOFT');
+$path=rtrim(dirname($_SERVER['SCRIPT_NAME']),'/').'/';
+session_set_cookie_params(['path'=>$path,'httponly'=>true,'samesite'=>'Strict','secure'=>isset($_SERVER['HTTPS'])]);
+session_start();
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+try {
+    $_SESSION['token']??=bin2hex(random_bytes(24));
+    check($_SERVER['REQUEST_METHOD']==='POST');
+    $action=$_GET['a']??'';
+    if($action!=='init') check(hash_equals($_SESSION['token'],$_POST['token']??''),'Actualiza la página.');
+    $db=new Dao();
+    if($action==='state') $revision=$db->one('SELECT revision FROM changes_feed')['revision'];
+    $result=(new Controller($db))->run($action,$_POST);
+    if(isset($revision)) $result['revision']=$revision;
+    if(in_array($action,['profile','user','child','reset','import','lesson','shift','remove','arrival','money','entry','present','password'])){
+        $db->query('UPDATE changes_feed SET revision=revision+1 WHERE id=1');
+    }
+    echo json_encode(($result??[])+['token'=>$_SESSION['token']??'','serverTime'=>time()],JSON_THROW_ON_ERROR);
+} catch(Throwable $e){
+    http_response_code(400);
+    if(!$e instanceof DomainException) error_log(get_class($e).' '.$e->getCode().' '.$e->getFile().':'.$e->getLine());
+    echo json_encode(['error'=>$e instanceof DomainException?$e->getMessage():
+        ($e->getCode()==='23000'?'Ya existe este registro o la persona tiene otro puesto en el servicio.':'No se pudo completar la operación. Revisa los datos.')]);
+}

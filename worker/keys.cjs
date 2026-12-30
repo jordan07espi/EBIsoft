@@ -1,0 +1,6 @@
+const fs=require('node:fs')
+const {createECDH}=require('node:crypto')
+if(/^VAPID_(PUBLIC|PRIVATE)=/m.test(fs.readFileSync('.env','utf8')))throw Error('Hay claves VAPID configuradas. Se conservan sin cambios.')
+const key=createECDH('prime256v1')
+do{key.generateKeys()}while(key.getPrivateKey().length!==32)
+fs.appendFileSync('.env','\nVAPID_PUBLIC='+key.getPublicKey('base64url')+'\nVAPID_PRIVATE='+key.getPrivateKey('base64url')+'\n')
