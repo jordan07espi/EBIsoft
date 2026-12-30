@@ -142,6 +142,10 @@ final class Controller {
             check($lead,'Sin permiso para administrar usuarios.');
             return $db->transaction(fn()=>$this->manageUser($action,$p,$admin,$uid));
         }
+        if($action==='filterUsers'){
+            check($lead,'Sin acceso al directorio de usuarios.');
+            return ['users'=>$db->userDirectory($p)];
+        }
         if($action==='childPhoto'){
             $pic=$db->one('SELECT photo FROM children WHERE id=?',(int)$p['id']);
             check(!empty($pic['photo']));
@@ -168,6 +172,16 @@ final class Controller {
         $bio=$lead || ($day===$today && in_array($s,$bioServices,true));
         if($action==='bioAccess') return compact('bio');
         $teacher=$lead || in_array($room,$mine,true);
+        if(in_array($action,['export','totals'],true)){
+            require_once __DIR__.'/Reports.php';
+            $module=$action==='totals'?'Resumen':($p['page']??'');
+            check($lead || $module==='Niños' || ($module==='Bioseguridad' && $bio)
+                || ($module==='Asistencia' && $teacher),'Sin acceso al informe solicitado.');
+            $report=new Reports($db,$module,$p,$lead,$uid);
+            $sheets=$db->transaction(fn()=>$report->build($action==='totals'));
+            if($action==='totals')return ['totals'=>$sheets['Totales']];
+            $report->download($sheets);
+        }
         if($action==='search'){
             check($bio,'Sin acceso al equipo.');
             $q=field($p['q']??'',201,false);
@@ -187,7 +201,7 @@ final class Controller {
             $previous=$lead?$db->assignments($date->modify('-7 days')->format('Y-m-d')):[];
             $directory=($p['page']??'')==='Niños'?$db->directory():[];
             $users=$lead && ($p['page']??'')==='Usuarios'?
-                $db->rows('SELECT id,name,first_name,last_name,birth,phone,photo IS NOT NULL picture,role,cedula,active FROM users ORDER BY name'):[];
+                $db->userDirectory($p):[];
             if($lead) foreach($team as $i=>$item) $team[$i]['cedula']=$item['identifier'];
             foreach($team as $i=>$item) unset($team[$i]['identifier']);
             if(!$bio) $team=[];

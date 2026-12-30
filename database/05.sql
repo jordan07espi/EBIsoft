@@ -1,1 +1,0 @@
-ALTER TABLE children ADD photo MEDIUMBLOB NULL;

@@ -24,6 +24,22 @@ final class Dao {
             throw $e;
         }
     }
+    function userDirectory($p){
+        $q=field($p['filter']??'',201,false);
+        $role=$p['filterRole']??'';
+        check(in_array($role,['','Administrador','Líder','Miembro'],true),'Rol inválido.');
+        $sql='SELECT id,name,first_name,last_name,birth,phone,photo IS NOT NULL picture,role,cedula,active FROM users WHERE 1=1';
+        $args=[];
+        if($role!==''){
+            $sql.=' AND role=?';
+            $args[]=$role;
+        }
+        foreach(preg_split('/\s+/u',$q,-1,PREG_SPLIT_NO_EMPTY) as $word){
+            $sql.=" AND CONCAT_WS(' ',name,cedula,role) COLLATE utf8mb4_unicode_ci LIKE ? ESCAPE '!'";
+            $args[]='%'.strtr($word,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        }
+        return $this->rows($sql.' ORDER BY name,id',...$args);
+    }
     function directory(){
         return $this->rows('SELECT id,name,birth,photo IS NOT NULL picture,
             TIMESTAMPDIFF(YEAR,birth,?) age FROM children ORDER BY name,birth',churchToday());

@@ -1,10 +1,11 @@
 <?php
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 use Minishlink\WebPush\{WebPush,Subscription};
 require __DIR__.'/vendor/autoload.php';
-require __DIR__.'/app/Dao.php';
-require __DIR__.'/app/Birthdays.php';
-require __DIR__.'/app/Plan.php';
-require __DIR__.'/app/Reminders.php';
+require dirname(__DIR__).'/app/Dao.php';
+require dirname(__DIR__).'/app/Birthdays.php';
+require dirname(__DIR__).'/app/Plan.php';
+require dirname(__DIR__).'/app/Reminders.php';
 date_default_timezone_set('America/Guayaquil');
 
 function dispatchBirthdays(Dao $db, callable $send, string $day):void {
@@ -37,23 +38,4 @@ function sender():callable {
         $report=$push->sendOneNotification(Subscription::create($sub),$payload,['TTL'=>max(1,strtotime('tomorrow')-time())]);
         return $report->getResponse()?->getStatusCode()??0;
     };
-}
-if(realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__){
-    $send=sender();
-    echo "Servicio de cumpleaños y turnos activo\n";
-    $next=0;
-    while(true){
-        try{
-            $db=new Dao();
-            sendTests($db,$send);
-            if(time()>=$next && (int)date('G')>=8){
-                $day=date('Y-m-d');
-                dispatchShifts($db,$send,$day);
-                dispatchBirthdays($db,$send,$day);
-                $next=time()+300;
-            }
-            unset($db);
-        }catch(Throwable $e){error_log('Avisos: '.get_class($e).' '.$e->getCode());}
-        sleep(10);
-    }
 }

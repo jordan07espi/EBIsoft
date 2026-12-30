@@ -1,9 +1,0 @@
-.env
-vendor/
-__pycache__/
-tests/*.png
-
-
-/Config/conexion.php
-/sistema_ebisoft.zip
-/.host-check/
